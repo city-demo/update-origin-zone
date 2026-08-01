@@ -10,6 +10,7 @@
 - 使用自定义 Token 进行身份验证
 - 调用腾讯云 EdgeOne API（ModifyAccelerationDomain）修改加速域名的源站配置
 - 支持动态设置源站 IP、端口、协议等参数
+- **支持同时解析并修改多个域名**（传入 JSON 数组，每项一个域名）
 - 返回操作结果（成功/失败）及错误信息
 
 ## 环境变量
@@ -36,7 +37,9 @@
 - **函数默认访问域名**：部署后 EdgeOne 会提供一个访问域名，例如 `https://your-function.edgeoneapp.com`。
 - **请求方法**：POST
 - **请求头**：`X-Webhook-Token: <your WEBHOOK_TOKEN>`
-- **请求体**：JSON 格式，包含以下字段：
+- **请求体**：JSON 格式，包含以下字段。支持两种形式：
+  - **单个域名**：直接传一个 JSON 对象
+  - **多个域名**：传一个 JSON 数组，数组中的每个元素为一个域名配置对象
 
 | 字段名         | 类型   | 必填 | 描述                                                                 |
 |----------------|--------|------|----------------------------------------------------------------------|
@@ -50,7 +53,9 @@
 
 ### 请求示例
 
-假设你的边缘函数访问域名为 `https://my-function.eo-edgefunctions.com`，WEBHOOK_TOKEN 为 `my-secret-token`，则使用 curl 发送请求的示例如下：
+假设你的边缘函数访问域名为 `https://my-function.eo-edgefunctions.com`，WEBHOOK_TOKEN 为 `my-secret-token`。
+
+**单个域名**：
 
 ```bash
 curl -X POST https://my-function.eo-edgefunctions.com \
@@ -66,18 +71,66 @@ curl -X POST https://my-function.eo-edgefunctions.com \
   }'
 ```
 
-**注意**：`#{ip}` 和 `#{port}` 应替换为实际的 IP 地址和端口号。在 Lucky Webhook 中，这些占位符会被自动替换为 STUN 获取的 IP 和端口。
+**多个域名**（使用 JSON 数组）：
+
+```bash
+curl -X POST https://my-function.eo-edgefunctions.com \
+  -H "Content-Type: application/json" \
+  -H "X-Webhook-Token: my-secret-token" \
+  -d '[
+    {
+      "ZoneId": "zone-111",
+      "DomainName": "1.example.com",
+      "OriginInfo": {"OriginType": "IP_DOMAIN", "Origin": "#{ip}"},
+      "OriginProtocol": "HTTPS",
+      "HttpsOriginPort": "#{port}",
+      "IPv6Status": "off"
+    },
+    {
+      "ZoneId": "zone-111",
+      "DomainName": "2.example.com",
+      "OriginInfo": {"OriginType": "IP_DOMAIN", "Origin": "#{ip}"},
+      "OriginProtocol": "HTTPS",
+      "HttpsOriginPort": "#{port}",
+      "IPv6Status": "off"
+    }
+  ]'
+```
+
+**注意**：`#{ip}` 和 `#{port}` 应替换为实际的 IP 地址和端口号。在 Lucky Webhook 中，这些占位符会被自动替换为 STUN 获取的 IP 和端口。数组中每个域名配置都会独立调用 EdgeOne API 进行修改。
 
 ### 响应格式
 
 所有响应均为 JSON 格式。
 
-- **成功响应**（HTTP 200）：
+- **单个域名成功响应**（HTTP 200）：
 ```json
 {
   "success": true,
   "message": "EdgeOne 源站修改成功",
   "requestId": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+}
+```
+
+- **多个域名成功响应**（HTTP 200）：
+```json
+{
+  "success": true,
+  "message": "共处理 2 个域名",
+  "results": [
+    {
+      "DomainName": "1.example.com",
+      "success": true,
+      "message": "EdgeOne 源站修改成功",
+      "requestId": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+    },
+    {
+      "DomainName": "2.example.com",
+      "success": true,
+      "message": "EdgeOne 源站修改成功",
+      "requestId": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+    }
+  ]
 }
 ```
 
@@ -94,8 +147,9 @@ curl -X POST https://my-function.eo-edgefunctions.com \
 
 | HTTP 状态码 | 错误类型                | 描述                                     |
 |-------------|-------------------------|------------------------------------------|
-| 400         | 缺少必填参数            | 请求体中缺少 `ZoneId` 或 `DomainName`      |
+| 400         | 缺少必填参数            | 请求体中缺少 `ZoneId` 或 `DomainName`（若为数组，会标明 `[第 N 项]`） |
 | 400         | JSON 解析失败           | 请求体不是合法的 JSON                     |
+| 400         | 请求体为空数组          | 传入了数组但其中没有任何域名配置           |
 | 400         | 参数取值有误            | 某些可选参数的值不在允许范围内             |
 | 401         | X-Webhook-Token 验证失败| Token 不匹配或未提供                      |
 | 500         | 服务端未配置 WEBHOOK_TOKEN | 环境变量未配置                          |

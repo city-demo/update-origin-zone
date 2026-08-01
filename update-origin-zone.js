@@ -116,42 +116,67 @@ async function handleRequest(request) {
     return json({ success: false, error: "JSON 解析失败", details: e.message }, 400);
   }
 
-  // 必填参数校验
-  const { ZoneId, DomainName, OriginInfo, OriginProtocol, HttpOriginPort, HttpsOriginPort, IPv6Status } = body;
+  // 支持单对象或对象数组（多个域名）
+  const items = Array.isArray(body) ? body : [body];
 
-  if (!ZoneId) {
-    return json({ success: false, error: "缺少必填参数: ZoneId" }, 400);
-  }
-  if (!DomainName) {
-    return json({ success: false, error: "缺少必填参数: DomainName" }, 400);
+  if (items.length === 0) {
+    return json({ success: false, error: "请求体为空数组，至少需要一个域名配置" }, 400);
   }
 
-  // 可选参数类型校验
-  if (HttpOriginPort !== undefined && (typeof HttpOriginPort !== "number" || HttpOriginPort < 1 || HttpOriginPort > 65535)) {
-    return json({ success: false, error: "HttpOriginPort 取值范围为 1-65535" }, 400);
+  // 校验每个域名的参数
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const idx = `[第 ${i + 1} 项]`;
+
+    if (!item.ZoneId) {
+      return json({ success: false, error: `${idx} 缺少必填参数: ZoneId` }, 400);
+    }
+    if (!item.DomainName) {
+      return json({ success: false, error: `${idx} 缺少必填参数: DomainName` }, 400);
+    }
+
+    const { HttpOriginPort, HttpsOriginPort, OriginProtocol, IPv6Status } = item;
+
+    if (HttpOriginPort !== undefined && (typeof HttpOriginPort !== "number" || HttpOriginPort < 1 || HttpOriginPort > 65535)) {
+      return json({ success: false, error: `${idx} HttpOriginPort 取值范围为 1-65535` }, 400);
+    }
+    if (HttpsOriginPort !== undefined && (typeof HttpsOriginPort !== "number" || HttpsOriginPort < 1 || HttpsOriginPort > 65535)) {
+      return json({ success: false, error: `${idx} HttpsOriginPort 取值范围为 1-65535` }, 400);
+    }
+    if (OriginProtocol !== undefined && !["FOLLOW", "HTTP", "HTTPS"].includes(OriginProtocol)) {
+      return json({ success: false, error: `${idx} OriginProtocol 取值有误，可选: FOLLOW / HTTP / HTTPS` }, 400);
+    }
+    if (IPv6Status !== undefined && !["follow", "on", "off"].includes(IPv6Status)) {
+      return json({ success: false, error: `${idx} IPv6Status 取值有误，可选: follow / on / off` }, 400);
+    }
   }
-  if (HttpsOriginPort !== undefined && (typeof HttpsOriginPort !== "number" || HttpsOriginPort < 1 || HttpsOriginPort > 65535)) {
-    return json({ success: false, error: "HttpsOriginPort 取值范围为 1-65535" }, 400);
-  }
-  if (OriginProtocol !== undefined && !["FOLLOW", "HTTP", "HTTPS"].includes(OriginProtocol)) {
-    return json({ success: false, error: "OriginProtocol 取值有误，可选: FOLLOW / HTTP / HTTPS" }, 400);
-  }
-  if (IPv6Status !== undefined && !["follow", "on", "off"].includes(IPv6Status)) {
-    return json({ success: false, error: "IPv6Status 取值有误，可选: follow / on / off" }, 400);
-  }
+
+  const results = [];
 
   try {
-    const result = await callEoApi({ ZoneId, DomainName, OriginInfo, OriginProtocol, HttpOriginPort, HttpsOriginPort, IPv6Status });
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const { ZoneId, DomainName, OriginInfo, OriginProtocol, HttpOriginPort, HttpsOriginPort, IPv6Status } = item;
+      const result = await callEoApi({ ZoneId, DomainName, OriginInfo, OriginProtocol, HttpOriginPort, HttpsOriginPort, IPv6Status });
+      results.push({
+        DomainName,
+        success: true,
+        message: "EdgeOne 源站修改成功",
+        requestId: result.Response.RequestId
+      });
+    }
+
     return json({
       success: true,
-      message: "EdgeOne 源站修改成功",
-      requestId: result.Response.RequestId
+      message: `共处理 ${results.length} 个域名`,
+      results
     });
   } catch (e) {
     return json({
       success: false,
       error: "EO_API_INVOCATION_FAILED",
-      log: e.message
+      log: e.message,
+      results
     }, 500);
   }
 }
